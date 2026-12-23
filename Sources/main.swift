@@ -442,12 +442,11 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     let start = NSButton(title: "开始下载", target: self, action: #selector(startDownloads))
     start.keyEquivalent = "\r"
     put(start, 447, 20, 137, 39)
-    put(NSButton(title: "退出", target: self, action: #selector(closeApp)), 20, 20, 98, 39)
     let updates = NSButton(title: "检查更新…", target: self, action: #selector(checkForUpdates))
     updates.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
     updates.imagePosition = .imageLeading
     updates.toolTip = "检查 RuntimeKit 应用更新"
-    put(updates, 121, 20, 139, 39)
+    put(updates, 20, 20, 139, 39)
     home.center()
     home.initialFirstResponder = start
     #if !UITEST
@@ -1149,6 +1148,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   let updates = c.home.contentView!.subviews.compactMap { $0 as? NSButton }
     .filter { $0.action == #selector(Installer.checkForUpdates) }
   precondition(updates.count == 1 && updates[0].isEnabled && !updates[0].isHidden)
+  precondition(!c.home.contentView!.subviews.compactMap { $0 as? NSButton }.contains { $0.title == "退出" })
   print("Offline:", c.menus.map { $0.title })
   precondition(
     c.menus.allSatisfy { ($0.selectedItem?.representedObject as? String)?.isEmpty == false })
