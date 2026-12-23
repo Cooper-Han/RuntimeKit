@@ -6,7 +6,7 @@ RuntimeKit 是一款用 Swift 和 AppKit 编写的 macOS 工具。它通过 Appl
 
 从 [GitHub Releases](https://github.com/Cooper-Han/RuntimeKit/releases/latest) 下载 RuntimeKit 的 ZIP，解压后将应用放入「应用程序」。2.5.x 及更早版本需要手动替换一次。2.6.0 版已使用 Developer ID 签名，未进行 Apple 公证，macOS 可能拦截首次启动。
 
-从 2.6.0 起，应用约每天检查一次新版。可在应用菜单或菜单栏图标中选择「检查更新…」。Sparkle 校验更新清单与安装包签名，安装和重启由用户确认。发布流程见 [RELEASING.md](RELEASING.md)。
+从 2.6.0 起，应用约每天检查一次新版。从 2.6.1 起，可在主页底部点击「检查更新…」。Sparkle 校验更新清单与安装包签名，安装和重启由用户确认。发布流程见 [RELEASING.md](RELEASING.md)。
 
 ## 构建与运行
 
@@ -25,7 +25,7 @@ open RuntimeKit.app
 
 - **下载和导出**　勾选 iOS、watchOS、tvOS 或 visionOS，分别选择系统版本。选定架构与保存位置后点击「开始下载」。每批文件保存在独立目录中。
 - **离线导入**　将完整的 `.exportedBundle` 或模拟器 `.dmg` 复制到目标 Mac，点击「导入本地包」。支持多选。导入时通过 macOS 授权框请求管理员权限。
-- **后台运行**　关闭窗口后任务会继续。点击 Dock 图标或从菜单栏恢复窗口，任务结束后按 ⌘Q 退出。
+- **后台运行**　关闭窗口后任务会继续。点击 Dock 图标或按 ⌘0 恢复窗口，任务结束后按 ⌘Q 退出。
 - **网络设置**　版本目录使用系统网络。下载进程可选择跟随系统、请求直连、HTTP/HTTPS 或 SOCKS5。Apple 后台服务可能使用自己的网络设置。
 
 ## 开发与测试

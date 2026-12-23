@@ -443,6 +443,11 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     start.keyEquivalent = "\r"
     put(start, 447, 20, 137, 39)
     put(NSButton(title: "退出", target: self, action: #selector(closeApp)), 20, 20, 98, 39)
+    let updates = NSButton(title: "检查更新…", target: self, action: #selector(checkForUpdates))
+    updates.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+    updates.imagePosition = .imageLeading
+    updates.toolTip = "检查 RuntimeKit 应用更新"
+    put(updates, 121, 20, 139, 39)
     home.center()
     home.initialFirstResponder = start
     #if !UITEST
@@ -801,8 +806,6 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       win.makeKeyAndOrderFront(nil)
     #endif
   }
-  var tray: NSStatusItem?
-  let summary = NSMenuItem(title: "RuntimeKit", action: nil, keyEquivalent: "")
   var work: NSObjectProtocol?
   #if !TEST && !UITEST
     private var updater: SPUUpdater?
@@ -817,7 +820,9 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
         updater = service
       } catch { startupError = error.localizedDescription }
     }
-    @objc func checkForUpdates() {
+  #endif
+  @objc func checkForUpdates() {
+    #if !TEST && !UITEST
       NSApp.activate(ignoringOtherApps: true)
       let message: String
       if busy {
@@ -832,20 +837,14 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       alert.messageText = "RuntimeKit 更新"
       alert.informativeText = message
       alert.runModal()
-    }
-    func addUpdateItem(_ menu: NSMenu) {
-      menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
-    }
-  #endif
+    #endif
+  }
   func setupMenus() {
     let top = NSMenu()
     let appItem = top.addItem(withTitle: "RuntimeKit", action: nil, keyEquivalent: "")
     let appMenu = NSMenu(title: "RuntimeKit")
     appItem.submenu = appMenu
     appMenu.addItem(withTitle: "关于 RuntimeKit", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
-    #if !TEST && !UITEST
-      addUpdateItem(appMenu)
-    #endif
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "显示 RuntimeKit", action: #selector(restore), keyEquivalent: "0")
       .target = self
@@ -863,37 +862,6 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       m.addItem(withTitle: name, action: NSSelectorFromString(action), keyEquivalent: key)
     }
     NSApp.mainMenu = top
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    tray = item
-    let menu = NSMenu()
-    menu.addItem(summary)
-    #if !TEST && !UITEST
-      addUpdateItem(menu)
-    #endif
-    menu.addItem(withTitle: "显示 RuntimeKit", action: #selector(restore), keyEquivalent: "").target =
-      self
-    menu.addItem(.separator())
-    menu.addItem(withTitle: "退出 RuntimeKit", action: #selector(closeApp), keyEquivalent: "")
-      .target = self
-    item.menu = menu
-    refreshTray()
-  }
-  func refreshTray() {
-    guard let b = tray?.button else { return }
-    let finished = !busy && win != nil
-    let icon =
-      busy
-      ? "arrow.down.circle"
-      : (finished
-        ? (ok == total ? "checkmark.circle" : "exclamationmark.circle") : "square.stack.3d.up")
-    b.image = NSImage(systemSymbolName: icon, accessibilityDescription: "RuntimeKit")
-    b.imagePosition = .imageLeading
-    b.title = busy ? " \(done)/\(total)" : ""
-    summary.title =
-      busy
-      ? (downloads.isEmpty ? "安装" : "下载") + "中 · 已处理 \(done)/\(total)"
-      : (finished ? title.stringValue : "RuntimeKit · 待命")
-    b.toolTip = busy ? status.stringValue : summary.title
   }
   func startActivity() {
     work = ProcessInfo.processInfo.beginActivity(
@@ -903,7 +871,6 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     if let work { ProcessInfo.processInfo.endActivity(work) }
     work = nil
     button.isHidden = false
-    refreshTray()
   }
   @objc func restore() {
     let window = NSApp.modalWindow ?? win ?? home
@@ -944,7 +911,6 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     status.toolTip = nil
     clock.stringValue = ""
     bar.doubleValue = 0
-    refreshTray()
     #if !UITEST
       restore()
     #endif
@@ -1027,7 +993,6 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     if follow { output.scrollToEndOfDocument(nil) }
   }
   func update() {
-    refreshTray()
     bar.doubleValue = Double(done)
     count.stringValue = "已处理 \(done) / \(total)     成功 \(ok)     失败 \(done-ok)"
   }
@@ -1181,6 +1146,9 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   print(c.count.stringValue, c.bar.doubleValue)
   precondition(c.done == 2 && c.ok == 1 && c.bar.doubleValue == 2)
   c.showHome()
+  let updates = c.home.contentView!.subviews.compactMap { $0 as? NSButton }
+    .filter { $0.action == #selector(Installer.checkForUpdates) }
+  precondition(updates.count == 1 && updates[0].isEnabled && !updates[0].isHidden)
   print("Offline:", c.menus.map { $0.title })
   precondition(
     c.menus.allSatisfy { ($0.selectedItem?.representedObject as? String)?.isEmpty == false })
