@@ -2,6 +2,12 @@
 
 RuntimeKit 是一款用 Swift 和 AppKit 编写的 macOS 工具。它通过 Apple 的 `xcodebuild` 批量下载、导出和导入模拟器运行时，方便在多台 Mac 之间复用安装包。
 
+## 安装与更新
+
+从 [GitHub Releases](https://github.com/Cooper-Han/RuntimeKit/releases/latest) 下载 RuntimeKit 的 ZIP，解压后将应用放入「应用程序」。2.5.x 及更早版本需要手动替换一次。2.6.0 版已使用 Developer ID 签名，未进行 Apple 公证，macOS 可能拦截首次启动。
+
+从 2.6.0 起，应用约每天检查一次新版。可在应用菜单或菜单栏图标中选择「检查更新…」。Sparkle 校验更新清单与安装包签名，安装和重启由用户确认。发布流程见 [RELEASING.md](RELEASING.md)。
+
 ## 构建与运行
 
 需要 Apple 芯片 Mac、macOS 13 或更高版本，以及与当前系统兼容的完整 Xcode。应用使用 `/Applications/Xcode.app`，可选平台和版本取决于 Xcode 与 Apple 的下载目录。
@@ -13,7 +19,7 @@ cd RuntimeKit
 open RuntimeKit.app
 ```
 
-脚本调用 Swift 编译器并在本地进行临时签名，无需第三方依赖。可将生成的 `RuntimeKit.app` 拖入「应用程序」。
+脚本首次构建会下载并校验 Sparkle 2.10.1，调用 Swift 编译器并进行本地临时签名。可将生成的 `RuntimeKit.app` 拖入「应用程序」。
 
 ## 使用
 

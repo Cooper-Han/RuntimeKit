@@ -1,4 +1,7 @@
 import Cocoa
+#if !TEST && !UITEST
+  import Sparkle
+#endif
 import SystemConfiguration
 
 struct ProxyConfig {
@@ -117,9 +120,11 @@ func checkedExport(_ file: URL, platform: String) -> Bool {
     guard let data = try? Data(contentsOf: file.appendingPathComponent(path)) else { return nil }
     return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
   }
+  // MobileAsset uses platform identifiers that can differ from xcodebuild names.
+  let assetNames = ["tvOS": ["appleTVOS", "tvOS"], "visionOS": ["xrOS", "visionOS"]]
+  let allowed = (assetNames[platform] ?? [platform]).map { "com.apple.MobileAsset." + $0 + "SimulatorRuntime" }
   guard let meta = plist("ExportedMetadata.plist"),
-    meta["CFBundleIdentifier"] as? String == "com.apple.MobileAsset." + platform
-      + "SimulatorRuntime",
+    let identifier = meta["CFBundleIdentifier"] as? String, allowed.contains(identifier),
     let properties = meta["MobileAssetProperties"] as? [String: Any],
     let build = properties["Build"] as? String,
     let manifest = plist("Restore/BuildManifest.plist"),
@@ -203,6 +208,9 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.activate(ignoringOtherApps: true)
     setupMenus()
+    #if !TEST && !UITEST
+      setupUpdates()
+    #endif
     showHome()
   }
   let home = NSWindow(
@@ -465,10 +473,22 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   var batch: URL?
   @objc func openDestination() { if let u = batch { NSWorkspace.shared.open(u) } }
   @objc func cancelQueue() {
+    guard busy, !downloads.isEmpty, !cancelled else { return }
     cancelled = true
     stop.isEnabled = false
     status.stringValue = "正在停止下载…"
-    if let p = active, p.isRunning { p.terminate() }
+    note("已请求停止，后续平台不会启动。", "提示")
+    guard let task = active, task.isRunning else { return }
+    // Give xcodebuild a chance to cancel its own requests as it would on Ctrl-C.
+    task.interrupt()
+    for (delay, signal) in [(1.5, SIGTERM), (3.0, SIGKILL)] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak task] in
+        guard let self, let task, self.cancelled, self.active === task, task.isRunning else { return }
+        // Never signal other Xcode sessions or shared system download services.
+        if signal == SIGTERM { task.terminate() }
+        else if task.processIdentifier > 0 { _ = Darwin.kill(task.processIdentifier, signal) }
+      }
+    }
   }
   @objc func startDownloads() {
     let names = choices.filter { $0.state == .on }.map { $0.title }
@@ -588,20 +608,33 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
               last = bucket
             } else {
               DispatchQueue.main.sync {
+                guard !self.cancelled else { return }
                 self.note(row, row.lowercased().contains("error") ? "失败" : "输出")
               }
             }
           }
+          // A helper can inherit stdout and keep the pipe open after xcodebuild exits.
+          let reader = pipe.fileHandleForReading
+          var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+          var buffer = [UInt8](repeating: 0, count: 16384)
           while true {
-            let chunk = pipe.fileHandleForReading.availableData
-            if chunk.isEmpty { break }
-            data.append(chunk)
+            let count = poll(&descriptor, 1, 100)
+            if count < 0 && errno == EINTR { continue }
+            if count < 0 || (count == 0 && !p.isRunning) { break }
+            if count == 0 { continue }
+            let length = buffer.withUnsafeMutableBytes {
+              Darwin.read(descriptor.fd, $0.baseAddress, $0.count)
+            }
+            if length < 0 && errno == EINTR { continue }
+            if length <= 0 { break }
+            data.append(contentsOf: buffer.prefix(length))
             while let e = data.firstIndex(where: { $0 == 10 || $0 == 13 }) {
               line(String(decoding: data[..<e], as: UTF8.self))
               data.removeSubrange(...e)
             }
           }
           line(String(decoding: data, as: UTF8.self))
+          try? reader.close()
           p.waitUntilExit()
           let clean = p.terminationReason == .exit && p.terminationStatus == 0
           if let url = exported {
@@ -613,26 +646,36 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
               }
             }
           } else {
-            result = clean
+            result = clean && !DispatchQueue.main.sync { self.cancelled }
             reason = clean ? "下载完成" : "下载失败，Xcode 返回码 \(p.terminationStatus)"
           }
         } catch { DispatchQueue.main.sync { self.note(error.localizedDescription, "失败") } }
         DispatchQueue.main.sync {
           self.active = nil
-          if self.cancelled && !result { return }
+          if self.cancelled && (!result || exported == nil) { return }
           self.done += 1
           if result { self.ok += 1 }
           self.update()
           self.note(name + " " + reason, result ? "成功" : "失败")
         }
+        if DispatchQueue.main.sync(execute: { self.cancelled }) { break }
       }
       DispatchQueue.main.sync {
         self.timer?.invalidate()
         self.spin.stopAnimation(nil)
         self.stop.isHidden = true
         self.busy = false
-        self.title.stringValue =
-          self.cancelled ? "下载已停止" : (self.ok == names.count ? "下载完成" : "下载结束，有任务失败")
+        if self.cancelled {
+          self.update()
+          let skipped = names.count - self.done
+          self.title.stringValue = skipped > 0 ? "下载队列已停止" : "任务已结束"
+          self.note(skipped > 0
+            ? "RuntimeKit 已停止，取消或跳过 \(skipped) 项。已导出的文件已保留。"
+            : "停止请求到达时任务已完成，已保留导出文件。", "提示")
+          self.note("Apple 后台服务的传输状态无法确认。", "提示")
+        } else {
+          self.title.stringValue = self.ok == names.count ? "下载完成" : "下载结束，有任务失败"
+        }
         self.status.frame.origin.x = 92
         self.status.stringValue = dest.path
         self.status.toolTip = dest.path
@@ -727,7 +770,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     output.textContainerInset = NSSize(width: 15, height: 15)
     output.textContainer?.widthTracksTextView = true
     scroll.documentView = output
-    button.title = "后台运行"
+    button.title = "返回首页"
+    button.isHidden = true
     button.bezelStyle = .rounded
     button.target = self
     button.action = #selector(progressAction)
@@ -745,7 +789,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       stop.target = self
       stop.action = #selector(cancelQueue)
       stop.bezelStyle = .rounded
-      put(stop, 463, 15, 120, 36)
+      put(stop, 575, 15, 120, 36)
       reveal.title = "打开文件夹"
       reveal.target = self
       reveal.action = #selector(openDestination)
@@ -760,11 +804,49 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   var tray: NSStatusItem?
   let summary = NSMenuItem(title: "RuntimeKit", action: nil, keyEquivalent: "")
   var work: NSObjectProtocol?
+  #if !TEST && !UITEST
+    private var updater: SPUUpdater?
+    private var driver: SPUStandardUserDriver?
+    private var startupError: String?
+    func setupUpdates() {
+      let ui = SPUStandardUserDriver(hostBundle: .main, delegate: nil)
+      driver = ui
+      let service = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: ui, delegate: nil)
+      do {
+        try service.start()
+        updater = service
+      } catch { startupError = error.localizedDescription }
+    }
+    @objc func checkForUpdates() {
+      NSApp.activate(ignoringOtherApps: true)
+      let message: String
+      if busy {
+        message = "请等当前任务结束后再检查更新。"
+      } else if let updater, updater.canCheckForUpdates {
+        updater.checkForUpdates()
+        return
+      } else {
+        message = startupError ?? "更新检查正在进行中。"
+      }
+      let alert = NSAlert()
+      alert.messageText = "RuntimeKit 更新"
+      alert.informativeText = message
+      alert.runModal()
+    }
+    func addUpdateItem(_ menu: NSMenu) {
+      menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
+    }
+  #endif
   func setupMenus() {
     let top = NSMenu()
     let appItem = top.addItem(withTitle: "RuntimeKit", action: nil, keyEquivalent: "")
     let appMenu = NSMenu(title: "RuntimeKit")
     appItem.submenu = appMenu
+    appMenu.addItem(withTitle: "关于 RuntimeKit", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
+    #if !TEST && !UITEST
+      addUpdateItem(appMenu)
+    #endif
+    appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "显示 RuntimeKit", action: #selector(restore), keyEquivalent: "0")
       .target = self
     appMenu.addItem(
@@ -785,6 +867,9 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     tray = item
     let menu = NSMenu()
     menu.addItem(summary)
+    #if !TEST && !UITEST
+      addUpdateItem(menu)
+    #endif
     menu.addItem(withTitle: "显示 RuntimeKit", action: #selector(restore), keyEquivalent: "").target =
       self
     menu.addItem(.separator())
@@ -817,7 +902,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   func finishActivity() {
     if let work { ProcessInfo.processInfo.endActivity(work) }
     work = nil
-    button.title = "返回首页"
+    button.isHidden = false
     refreshTray()
   }
   @objc func restore() {
@@ -834,10 +919,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   @objc func progressAction() {
-    if busy {
-      win.orderOut(nil)
-      return
-    }
+    guard !busy else { return }
     win.orderOut(nil)
     win.delegate = nil
     win.close()
@@ -1199,7 +1281,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       && trial.win.isVisible)
   trial.win.performClose(nil)
   waitFor(trial)
-  precondition(trial.button.title == "返回首页" && trial.work == nil)
+  precondition(!trial.button.isHidden && trial.button.title == "返回首页" && trial.work == nil)
   print(trial.transcript)
   precondition(trial.done == 2 && trial.ok == 1 && trial.transcript.contains("42.5%"))
   trial.progressAction()
@@ -1208,7 +1290,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   trial.setup()
   trial.download(
     trial.downloads, "27.3", "arm64", root, build: root.appendingPathComponent("fake-xcode").path)
-  trial.progressAction()
+  precondition(trial.button.isHidden)
+  trial.win.performClose(nil)
   waitFor(trial)
   precondition(trial.done == 2 && trial.ok == 1)
   print("Background and repeat passed")
@@ -1225,6 +1308,15 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       replay.done == 3 && replay.ok == 2 && replay.transcript.contains("watchOS 已导出")
         && replay.transcript.contains("iOS 已导出"))
   }
+  let quick = Installer()
+  quick.downloads = ["visionOS", "tvOS"]
+  quick.setup()
+  quick.download(quick.downloads, "", "", root, build: root.appendingPathComponent("fake-xcode").path)
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { quick.cancelQueue() }
+  waitFor(quick)
+  precondition(quick.cancelled && quick.done == 0 && !quick.transcript.contains("下载 2/2"))
+  precondition(quick.active == nil && quick.start.timeIntervalSinceNow > -2.8)
+  print("Quick cancel passed", -quick.start.timeIntervalSinceNow)
   let cancel = Installer()
   cancel.downloads = ["tvOS", "visionOS"]
   cancel.setup()
@@ -1233,11 +1325,42 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { cancel.cancelQueue() }
   waitFor(cancel)
   precondition(cancel.cancelled && cancel.done == 0 && !cancel.transcript.contains("下载 2/2"))
-  print("Cancel passed")
+  precondition(cancel.active == nil && cancel.start.timeIntervalSinceNow > -4.7)
+  precondition(cancel.title.stringValue == "下载队列已停止")
+  print("Cancel passed", -cancel.start.timeIntervalSinceNow)
 #elseif TEST
   let dir = URL(fileURLWithPath: CommandLine.arguments[1])
   let sample = URL(fileURLWithPath: CommandLine.arguments[2])
   precondition(valid(sample) && !valid(dir))
+  if CommandLine.arguments.count > 3 {
+    let sample = URL(fileURLWithPath: CommandLine.arguments[3])
+    precondition(checkedExport(sample, platform: "tvOS"))
+    precondition(!checkedExport(sample, platform: "iOS"))
+    print("Real tvOS export passed")
+  }
+  do {
+    let sample = dir.appendingPathComponent("fixture.exportedBundle")
+    let restore = sample.appendingPathComponent("Restore")
+    try fm.createDirectory(at: restore, withIntermediateDirectories: true)
+    func writePlist(_ values: [String: Any], _ path: String) throws {
+      let data = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+      try data.write(to: sample.appendingPathComponent(path))
+    }
+    try writePlist([
+      "CFBundleIdentifier": "com.apple.MobileAsset.appleTVOSSimulatorRuntime",
+      "MobileAssetProperties": ["Build": "24K310"],
+    ], "ExportedMetadata.plist")
+    try writePlist(["ProductBuildVersion": "24K310"], "Restore/Restore.plist")
+    try writePlist([
+      "ProductBuildVersion": "24K310",
+      "BuildIdentities": [["Manifest": ["OS": ["Info": ["Path": "image.dmg"]]]]],
+    ], "Restore/BuildManifest.plist")
+    precondition(!checkedExport(sample, platform: "tvOS"))
+    try Data([1]).write(to: restore.appendingPathComponent("image.dmg"))
+    precondition(checkedExport(sample, platform: "tvOS"))
+    precondition(!checkedExport(sample, platform: "watchOS"))
+    print("tvOS export checks passed")
+  }
   let copy = try stage(sample, dir, 0)
   let dmg = dir.appendingPathComponent("有 空格'测试.dmg")
   try Data().write(to: dmg)

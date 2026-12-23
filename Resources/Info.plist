@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
 	<key>CFBundleDisplayName</key>
 	<string>RuntimeKit</string>
 	<key>CFBundleDocumentTypes</key>
@@ -29,19 +31,39 @@
 	<string>Runtime</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.cooper.RuntimeInstaller</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>RuntimeKit</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5</string>
+	<string>2.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>10</string>
+	<string>13</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>下载和读取你选择的模拟器安装包。</string>
 	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/Cooper-Han/RuntimeKit/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>hUmvBkqq/xHoWRPCAVjxgOkvYHlOHgDm5K3pEyvq7MU=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
