@@ -1,0 +1,10 @@
+#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output" ]; then
+    printf partial > "$2"
+    printf '11.0%%\r'
+    exec /bin/sleep 8
+  fi
+  shift
+done
+exit 1

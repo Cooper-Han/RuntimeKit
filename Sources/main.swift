@@ -1,8 +1,10 @@
 import Cocoa
+import Network
+import SystemConfiguration
+
 #if !TEST && !UITEST
   import Sparkle
 #endif
-import SystemConfiguration
 
 struct ProxyConfig {
   var mode = 0
@@ -122,7 +124,9 @@ func checkedExport(_ file: URL, platform: String) -> Bool {
   }
   // MobileAsset uses platform identifiers that can differ from xcodebuild names.
   let assetNames = ["tvOS": ["appleTVOS", "tvOS"], "visionOS": ["xrOS", "visionOS"]]
-  let allowed = (assetNames[platform] ?? [platform]).map { "com.apple.MobileAsset." + $0 + "SimulatorRuntime" }
+  let allowed = (assetNames[platform] ?? [platform]).map {
+    "com.apple.MobileAsset." + $0 + "SimulatorRuntime"
+  }
   guard let meta = plist("ExportedMetadata.plist"),
     let identifier = meta["CFBundleIdentifier"] as? String, allowed.contains(identifier),
     let properties = meta["MobileAssetProperties"] as? [String: Any],
@@ -207,6 +211,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   var timer: Timer?, start = Date(), stream: FileHandle?, pending = Data()
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.activate(ignoringOtherApps: true)
+    monitor.start(queue: .main)
     setupMenus()
     #if !TEST && !UITEST
       setupUpdates()
@@ -400,6 +405,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     arch.target = self
     arch.action = #selector(changeArchitecture)
     put(arch, 118, 312, 205, 32)
+    directOnly.toolTip = "仅使用 Apple 提供的旧版 DMG 直链，不支持时不启动系统下载。"
+    put(directOnly, 344, 315, 237, 26)
     #if !UITEST
       if let data = UserDefaults.standard.data(forKey: cacheKey) { catalog = RuntimeCatalog(data) }
     #endif
@@ -435,7 +442,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     put(scope, 30, 155, 548, 36)
     let hint = NSTextField(
       wrappingLabelWithString:
-        "各平台可分别选择版本。预览版和正式版按系统版本号合并，具体构建由 Xcode 决定。目录通过系统网络读取，实际可下载性以 Xcode 为准。")
+        "系统托管下载停止队列后可能继续传输。勾选「仅可中断的 DMG」可避免系统后台下载，仅支持部分旧版，遇到登录限制将停止。")
     hint.textColor = .secondaryLabelColor
     hint.font = .systemFont(ofSize: 13)
     put(hint, 30, 79, 544, 67)
@@ -443,7 +450,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     start.keyEquivalent = "\r"
     put(start, 447, 20, 137, 39)
     let updates = NSButton(title: "检查更新…", target: self, action: #selector(checkForUpdates))
-    updates.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+    updates.image = NSImage(
+      systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
     updates.imagePosition = .imageLeading
     updates.toolTip = "检查 RuntimeKit 应用更新"
     put(updates, 20, 20, 139, 39)
@@ -476,6 +484,75 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   }
   var batch: URL?
   @objc func openDestination() { if let u = batch { NSWorkspace.shared.open(u) } }
+  let monitor = NWPathMonitor()
+  let xcodeButton = NSButton()
+  let directOnly = NSButton(checkboxWithTitle: "仅可中断的 DMG", target: nil, action: nil)
+  var directFiles = [String: RuntimeCatalog.Entry]()
+  var managedName: String?
+  var permittedMetered = false
+
+  func metered() -> Bool {
+    if monitor.currentPath.isExpensive || monitor.currentPath.isConstrained { return true }
+    guard let store = SCDynamicStoreCreate(nil, "RuntimeKit" as CFString, nil, nil) else {
+      return false
+    }
+    for key in ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] {
+      if let info = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
+        let id = info["PrimaryService"] as? String,
+        let service = SCDynamicStoreCopyValue(store, "Setup:/Network/Service/\(id)" as CFString)
+          as? [String: Any],
+        let name = service["UserDefinedName"] as? String,
+        name.lowercased().contains("iphone") || name.lowercased().contains("ipad")
+      {
+        return true
+      }
+    }
+    return false
+  }
+
+  @objc func showXcode() {
+    NSWorkspace.shared.openApplication(
+      at: URL(fileURLWithPath: "/Applications/Xcode.app"),
+      configuration: NSWorkspace.OpenConfiguration()
+    ) { _, error in
+      if let error { DispatchQueue.main.async { self.note(error.localizedDescription, "失败") } }
+    }
+  }
+
+  func confirmTransfer(_ names: [String]) -> Bool {
+    directFiles.removeAll()
+    var sizes: [String] = []
+    for name in names {
+      let version = versionsByPlatform[name] ?? ""
+      let entry = catalog?.versions(name, arch.indexOfSelectedItem).first { $0.version == version }
+      if directOnly.state == .on {
+        guard let entry, entry.directURL != nil else {
+          warn("\(name) \(version) 没有 Apple DMG 直链，未启动任何下载。使用系统托管模式前请确认网络。")
+          return false
+        }
+        directFiles[name] = entry
+      }
+      let size =
+        entry.flatMap { $0.bytes }.map {
+          ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+        } ?? "大小未知"
+      sizes.append("\(name) \(version) · \(size)")
+    }
+    permittedMetered = false
+    let costly = metered()
+    if !costly && directOnly.state == .on { return true }
+    let alert = NSAlert()
+    alert.messageText = costly ? "当前网络可能使用手机流量" : "使用 Xcode 系统托管下载？"
+    let warning =
+      directOnly.state == .on
+      ? "可随时中断下载。" : "停止队列后，macOS 仍可能继续下载并自动续传。如需取消，请在 Xcode 的 Settings → Components 中停止对应任务。"
+    alert.informativeText = sizes.joined(separator: "\n") + "\n\n" + warning
+    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: costly ? "仍要继续" : "继续")
+    guard alert.runModal() == .alertSecondButtonReturn else { return false }
+    permittedMetered = costly
+    return true
+  }
   @objc func cancelQueue() {
     guard busy, !downloads.isEmpty, !cancelled else { return }
     cancelled = true
@@ -487,10 +564,15 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     task.interrupt()
     for (delay, signal) in [(1.5, SIGTERM), (3.0, SIGKILL)] {
       DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak task] in
-        guard let self, let task, self.cancelled, self.active === task, task.isRunning else { return }
+        guard let self, let task, self.cancelled, self.active === task, task.isRunning else {
+          return
+        }
         // Never signal other Xcode sessions or shared system download services.
-        if signal == SIGTERM { task.terminate() }
-        else if task.processIdentifier > 0 { _ = Darwin.kill(task.processIdentifier, signal) }
+        if signal == SIGTERM {
+          task.terminate()
+        } else if task.processIdentifier > 0 {
+          _ = Darwin.kill(task.processIdentifier, signal)
+        }
       }
     }
   }
@@ -519,6 +601,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       warn("请输入有效的 IP 地址或主机名和 1–65535 的端口号。无需填写协议或账号密码。")
       return
     }
+    guard confirmTransfer(names) else { return }
     proxy = config
     let f = DateFormatter()
     f.dateFormat = "yyyyMMdd-HHmmss"
@@ -548,6 +631,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     start = Date()
     update()
     let requested = versionsByPlatform
+    let direct = directFiles
     note(
       names.map { name in
         let version = requested[name] ?? fallback
@@ -571,6 +655,22 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
         var args = ["-downloadPlatform", name, "-exportPath", dest.path]
         if !v.isEmpty { args += ["-buildVersion", v] }
         if !variant.isEmpty { args += ["-architectureVariant", variant] }
+        let target = dest.appendingPathComponent(name + "-" + v + ".dmg")
+        let partial = dest.appendingPathComponent("." + UUID().uuidString + ".part")
+        let source = direct[name]?.directURL
+        defer { if source != nil { try? fm.removeItem(at: partial) } }
+        if let source {
+          #if UITEST
+            p.executableURL = dest.appendingPathComponent("fake-direct")
+          #else
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+          #endif
+          args = [
+            "-q", "--proto", "=https", "--proto-redir", "=https", "--location", "--fail",
+            "--progress-bar", "--connect-timeout", "20", "--output", partial.path,
+            source.absoluteString,
+          ]
+        }
         p.arguments = args
         var env = network.environment(ProcessInfo.processInfo.environment)
         env["DEVELOPER_DIR"] = dev
@@ -585,6 +685,13 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
         do {
           let launched = try DispatchQueue.main.sync { () throws -> Bool in
             if self.cancelled { return false }
+            if build == tool && !self.permittedMetered && self.metered() {
+              self.cancelled = true
+              self.note("检测到计费网络，未启动下一项。", "警告")
+              return false
+            }
+            self.managedName = source == nil ? name + " " + v : nil
+            self.stop.title = source == nil ? "停止队列" : "停止下载"
             self.status.stringValue = caption
             self.note(caption, "下载")
             try p.run()
@@ -641,7 +748,22 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
           try? reader.close()
           p.waitUntilExit()
           let clean = p.terminationReason == .exit && p.terminationStatus == 0
-          if let url = exported {
+          if source != nil {
+            if clean && !DispatchQueue.main.sync(execute: { self.cancelled }),
+              let size = direct[name]?.bytes, size > 0,
+              (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) == Int(size)
+            {
+              try run("/usr/bin/hdiutil", ["imageinfo", "-plist", partial.path])
+              try DispatchQueue.main.sync {
+                if !self.cancelled {
+                  try fm.moveItem(at: partial, to: target)
+                  result = true
+                  exported = target
+                }
+              }
+            }
+            reason = result ? "DMG 已保存" : "未获得完整 DMG。链接可能需要登录，未启动系统下载。"
+          } else if let url = exported {
             result = (clean || p.terminationReason == .exit) && checkedExport(url, platform: name)
             reason = result ? "已导出 " + url.lastPathComponent : "导出包检查未通过，请检查文件"
             if !clean && result {
@@ -656,6 +778,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
         } catch { DispatchQueue.main.sync { self.note(error.localizedDescription, "失败") } }
         DispatchQueue.main.sync {
           self.active = nil
+          if !self.cancelled || result { self.managedName = nil }
           if self.cancelled && (!result || exported == nil) { return }
           self.done += 1
           if result { self.ok += 1 }
@@ -673,15 +796,24 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
           self.update()
           let skipped = names.count - self.done
           self.title.stringValue = skipped > 0 ? "下载队列已停止" : "任务已结束"
-          self.note(skipped > 0
-            ? "RuntimeKit 已停止，取消或跳过 \(skipped) 项。已导出的文件已保留。"
-            : "停止请求到达时任务已完成，已保留导出文件。", "提示")
-          self.note("Apple 后台服务的传输状态无法确认。", "提示")
+          self.note(
+            skipped > 0
+              ? "RuntimeKit 已停止，取消或跳过 \(skipped) 项。已导出的文件已保留。"
+              : "停止请求到达时任务已完成，已保留导出文件。", "提示")
+          if let item = self.managedName {
+            self.title.stringValue = "队列已停止，系统可能仍在下载"
+            self.xcodeButton.isHidden = false
+            self.note(
+              item + " 由系统接管。请在 Xcode → Settings → Components 中取消对应下载。若只显示 Get，无法确认停止，请勿反复点击。", "警告"
+            )
+          }
         } else {
           self.title.stringValue = self.ok == names.count ? "下载完成" : "下载结束，有任务失败"
         }
         self.status.frame.origin.x = 92
-        self.status.stringValue = dest.path
+        self.status.stringValue =
+          self.cancelled && self.managedName != nil
+          ? "请在 Xcode → Settings → Components 中确认 " + (self.managedName ?? "") : dest.path
         self.status.toolTip = dest.path
         self.button.isEnabled = true
         self.finishActivity()
@@ -789,7 +921,13 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     put(copy, 17, 15, 120, 36)
     if !downloads.isEmpty {
       win.title = "RuntimeKit · 下载"
-      stop.title = "停止下载"
+      xcodeButton.title = "打开 Xcode"
+      xcodeButton.target = self
+      xcodeButton.action = #selector(showXcode)
+      xcodeButton.bezelStyle = .rounded
+      xcodeButton.isHidden = true
+      put(xcodeButton, 284, 15, 139, 36)
+      stop.title = "停止队列"
       stop.target = self
       stop.action = #selector(cancelQueue)
       stop.bezelStyle = .rounded
@@ -813,7 +951,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     func setupUpdates() {
       let ui = SPUStandardUserDriver(hostBundle: .main, delegate: nil)
       driver = ui
-      let service = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: ui, delegate: nil)
+      let service = SPUUpdater(
+        hostBundle: .main, applicationBundle: .main, userDriver: ui, delegate: nil)
       do {
         try service.start()
         updater = service
@@ -843,7 +982,10 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     let appItem = top.addItem(withTitle: "RuntimeKit", action: nil, keyEquivalent: "")
     let appMenu = NSMenu(title: "RuntimeKit")
     appItem.submenu = appMenu
-    appMenu.addItem(withTitle: "关于 RuntimeKit", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
+    appMenu.addItem(
+      withTitle: "关于 RuntimeKit", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      keyEquivalent: ""
+    ).target = NSApp
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "显示 RuntimeKit", action: #selector(restore), keyEquivalent: "0")
       .target = self
@@ -897,6 +1039,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     ok = 0
     batch = nil
     active = nil
+    managedName = nil
+    directFiles.removeAll()
     cancelled = false
     stream = nil
     timer = nil
@@ -1148,7 +1292,8 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   let updates = c.home.contentView!.subviews.compactMap { $0 as? NSButton }
     .filter { $0.action == #selector(Installer.checkForUpdates) }
   precondition(updates.count == 1 && updates[0].isEnabled && !updates[0].isHidden)
-  precondition(!c.home.contentView!.subviews.compactMap { $0 as? NSButton }.contains { $0.title == "退出" })
+  precondition(
+    !c.home.contentView!.subviews.compactMap { $0 as? NSButton }.contains { $0.title == "退出" })
   print("Offline:", c.menus.map { $0.title })
   precondition(
     c.menus.allSatisfy { ($0.selectedItem?.representedObject as? String)?.isEmpty == false })
@@ -1276,10 +1421,25 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       replay.done == 3 && replay.ok == 2 && replay.transcript.contains("watchOS 已导出")
         && replay.transcript.contains("iOS 已导出"))
   }
+  let dm = Installer()
+  dm.downloads = ["visionOS", "tvOS"]
+  dm.directFiles["visionOS"] = RuntimeCatalog.Entry(
+    platform: "visionOS", version: "1.0", preview: false, arch: [],
+    directURL: URL(string: "https://download.developer.apple.com/demo.dmg"), bytes: 1024)
+  dm.setup()
+  dm.download(dm.downloads, "1.0", "", root, build: root.appendingPathComponent("fake-xcode").path)
+  DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dm.cancelQueue() }
+  waitFor(dm)
+  precondition(dm.cancelled && dm.done == 0 && dm.xcodeButton.isHidden)
+  precondition(!dm.transcript.contains("下载 2/2") && !dm.title.stringValue.contains("系统可能"))
+  let remaining = try fm.contentsOfDirectory(atPath: root.path)
+  precondition(!remaining.contains { $0.hasSuffix(".part") })
+  print("Direct cancel passed. Metered:", dm.metered())
   let quick = Installer()
   quick.downloads = ["visionOS", "tvOS"]
   quick.setup()
-  quick.download(quick.downloads, "", "", root, build: root.appendingPathComponent("fake-xcode").path)
+  quick.download(
+    quick.downloads, "", "", root, build: root.appendingPathComponent("fake-xcode").path)
   DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { quick.cancelQueue() }
   waitFor(quick)
   precondition(quick.cancelled && quick.done == 0 && !quick.transcript.contains("下载 2/2"))
@@ -1294,7 +1454,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   waitFor(cancel)
   precondition(cancel.cancelled && cancel.done == 0 && !cancel.transcript.contains("下载 2/2"))
   precondition(cancel.active == nil && cancel.start.timeIntervalSinceNow > -4.7)
-  precondition(cancel.title.stringValue == "下载队列已停止")
+  precondition(cancel.title.stringValue.contains("系统可能仍在下载") && !cancel.xcodeButton.isHidden)
   print("Cancel passed", -cancel.start.timeIntervalSinceNow)
 #elseif TEST
   let dir = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -1311,18 +1471,21 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
     let restore = sample.appendingPathComponent("Restore")
     try fm.createDirectory(at: restore, withIntermediateDirectories: true)
     func writePlist(_ values: [String: Any], _ path: String) throws {
-      let data = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
+      let data = try PropertyListSerialization.data(
+        fromPropertyList: values, format: .xml, options: 0)
       try data.write(to: sample.appendingPathComponent(path))
     }
-    try writePlist([
-      "CFBundleIdentifier": "com.apple.MobileAsset.appleTVOSSimulatorRuntime",
-      "MobileAssetProperties": ["Build": "24K310"],
-    ], "ExportedMetadata.plist")
+    try writePlist(
+      [
+        "CFBundleIdentifier": "com.apple.MobileAsset.appleTVOSSimulatorRuntime",
+        "MobileAssetProperties": ["Build": "24K310"],
+      ], "ExportedMetadata.plist")
     try writePlist(["ProductBuildVersion": "24K310"], "Restore/Restore.plist")
-    try writePlist([
-      "ProductBuildVersion": "24K310",
-      "BuildIdentities": [["Manifest": ["OS": ["Info": ["Path": "image.dmg"]]]]],
-    ], "Restore/BuildManifest.plist")
+    try writePlist(
+      [
+        "ProductBuildVersion": "24K310",
+        "BuildIdentities": [["Manifest": ["OS": ["Info": ["Path": "image.dmg"]]]]],
+      ], "Restore/BuildManifest.plist")
     precondition(!checkedExport(sample, platform: "tvOS"))
     try Data([1]).write(to: restore.appendingPathComponent("image.dmg"))
     precondition(checkedExport(sample, platform: "tvOS"))

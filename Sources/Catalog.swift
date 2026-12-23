@@ -10,6 +10,8 @@ struct RuntimeCatalog {
     let version: String
     let preview: Bool
     let arch: [String]
+    let directURL: URL?
+    let bytes: Int64?
   }
   let entries: [Entry]
   static func compare(_ a: String, _ b: String) -> ComparisonResult {
@@ -58,10 +60,15 @@ struct RuntimeCatalog {
         }
       }
       let name = (row["name"] as? String ?? "").lowercased()
+      let link = (row["source"] as? String).flatMap { URL(string: $0) }
+      let direct =
+        row["contentType"] as? String == "diskImage" && link?.scheme == "https"
+        && link?.host == "download.developer.apple.com" && link?.pathExtension.lowercased() == "dmg"
       return Entry(
         platform: p, version: v,
         preview: name.contains("beta") || name.contains("release candidate")
-          || name.contains(" rc "), arch: row["architectures"] as? [String] ?? [])
+          || name.contains(" rc "), arch: row["architectures"] as? [String] ?? [],
+        directURL: direct ? link : nil, bytes: (row["fileSize"] as? NSNumber)?.int64Value)
     }
     if entries.isEmpty { return nil }
   }
