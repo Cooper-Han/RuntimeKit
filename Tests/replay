@@ -1,0 +1,9 @@
+#!/bin/sh
+case "$2" in
+iOS) file=iphonesimulator_27.3_24C64.exportedBundle;;
+watchOS) file=watchsimulator_27.3_24S308.exportedBundle;;
+*) file=missing.exportedBundle;;
+esac
+echo "No needed downloadables found for arm64Only"
+echo "Exported 'com.apple.CoreSimulator.SimRuntime.$2-27-3' to $4/$file"
+exit 1

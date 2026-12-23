@@ -1,0 +1,9 @@
+#!/bin/sh
+test "$1" = "-downloadPlatform" && test "$3" = "-exportPath" || exit 2
+if test "$2" = tvOS; then test "$#" = 4 || exit 3; exec /bin/sleep 5; fi
+test "$HTTPS_PROXY" = "http://127.0.0.1:7890" && test "$http_proxy" = "$HTTPS_PROXY" || exit 7
+v=27.3; if test "$2" = watchOS; then v=27.2; fi
+test "$5 $6 $7 $8" = "-buildVersion $v -architectureVariant arm64" || exit 4
+printf 'Finding content...\nDownloading 42.5%%\r'
+if test "$2" = iOS; then echo "Error: mock"; exit 1; fi
+printf 'export complete'

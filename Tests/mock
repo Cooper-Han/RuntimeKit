@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$2" in
+*.exportedBundle) echo '模拟错误' >&2; exit 1;;
+*.dmg) echo '模拟成功'; exit 0;;
+esac

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>RuntimeKit</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>exportedBundle</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Xcode Runtime Bundle</string>
+			<key>CFBundleTypeRole</key>
+			<string>None</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>local.runtimeinstaller.exported-bundle</string>
+			</array>
+			<key>LSTypeIsPackage</key>
+			<true/>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>RuntimeKit</string>
+	<key>CFBundleIconFile</key>
+	<string>Runtime</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.cooper.RuntimeInstaller</string>
+	<key>CFBundleName</key>
+	<string>RuntimeKit</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>2.5</string>
+	<key>CFBundleVersion</key>
+	<string>10</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>下载和读取你选择的模拟器安装包。</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Xcode Runtime Bundle</string>
+			<key>UTTypeIdentifier</key>
+			<string>local.runtimeinstaller.exported-bundle</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>exportedBundle</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>
