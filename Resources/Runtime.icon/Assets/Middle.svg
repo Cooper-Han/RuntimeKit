@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0.15" y2="1"><stop offset="0" stop-color="#005bea"/><stop offset="1" stop-color="#32eaff"/></linearGradient>
+  </defs>
+  <path fill="url(#surface)" d="M246 546L471 440Q512 421 553 440L778 546Q843 579 778 612L553 718Q512 737 471 718L246 612Q181 579 246 546Z"/>
+</svg>

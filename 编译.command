@@ -11,7 +11,14 @@ src="$SPARKLE_ROOT/Sparkle.xcframework/macos-arm64_x86_64"
 fw="$app/Frameworks/Sparkle.framework"
 ditto "$src/Sparkle.framework" "$fw"
 cp "$SPARKLE_ROOT/LICENSE" "$app/Resources/Sparkle-LICENSE.txt"
-cp Resources/Runtime.icns "$app/Resources/"
+# Compile layered icons for macOS 26+ and keep the full legacy ICNS for older systems.
+icon=$(plutil -extract CFBundleIconName raw Resources/Info.plist)
+minOS=$(plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
+mkdir -p .build/icons
+xcrun actool "$PWD/Resources/$icon.icon" --compile "$PWD/.build/icons" --platform macosx \
+  --minimum-deployment-target "$minOS" --target-device mac --app-icon "$icon" \
+  --output-partial-info-plist "$PWD/.build/icons.plist" --output-format human-readable-text --warnings --errors
+cp .build/icons/Assets.car "Resources/$icon.icns" "$app/Resources/"
 cp Resources/Info.plist "$app/"
 xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path "$PWD/.build/cache" -F "$src" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/main.swift Sources/Catalog.swift -o "$app/MacOS/RuntimeKit"
 identity="${SIGN_IDENTITY:--}"

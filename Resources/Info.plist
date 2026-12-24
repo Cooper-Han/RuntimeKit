@@ -29,6 +29,8 @@
 	<string>RuntimeKit</string>
 	<key>CFBundleIconFile</key>
 	<string>Runtime</string>
+	<key>CFBundleIconName</key>
+	<string>Runtime</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.cooper.RuntimeInstaller</string>
 	<key>CFBundleLocalizations</key>
@@ -40,9 +42,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.6.3</string>
+	<string>2.6.4</string>
 	<key>CFBundleVersion</key>
-	<string>16</string>
+	<string>17</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>NSDownloadsFolderUsageDescription</key>

@@ -1,0 +1,44 @@
+{
+  "fill": {
+    "automatic-gradient": "srgb:0.10,0.40,0.95,1"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Download.svg",
+          "name": "Download"
+        }
+      ]
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Top.svg",
+          "name": "Top"
+        }
+      ]
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Middle.svg",
+          "name": "Middle"
+        }
+      ]
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Base.svg",
+          "name": "Base"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
