@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .build/cache
 dir=$(mktemp -d "$PWD/.build/tests.XXXXXXXX")
+./Tools/render-header.sh "$dir"
 cp Tests/{mock,fake-xcode,fake-direct,replay} "$dir/"
 mkdir "$dir/sample.exportedBundle"
 for test in TEST UITEST; do

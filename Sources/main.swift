@@ -200,6 +200,26 @@ func label(_ size: CGFloat, _ weight: NSFont.Weight) -> NSTextField {
   v.lineBreakMode = .byTruncatingMiddle
   return v
 }
+// Use the window's effective appearance even if the Dock has its own icon style.
+final class RuntimeIconView: NSImageView {
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refreshIcon()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshIcon()
+  }
+
+  private func refreshIcon() {
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let name = dark ? "RuntimeHeader-Dark" : "RuntimeHeader-Default"
+    image = Bundle.main.url(forResource: name, withExtension: "png")
+      .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
+  }
+}
+
 final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate, NSWindowDelegate {
   var win: NSWindow!
   let title = label(21, .semibold), status = label(14, .medium), count = label(13, .regular),
@@ -366,10 +386,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       v.stringValue = str
       put(v, x, y, w, Int(size) + 10)
     }
-    let icon = NSImageView()
-    icon.image = NSImage(
-      contentsOfFile: Bundle.main.path(forResource: "Runtime", ofType: "icns") ?? "Runtime.icns")
-    put(icon, 17, 505, 76, 76)
+    put(RuntimeIconView(), 25, 513, 60, 60)
     text("RuntimeKit", 103, 542, 300, 22, .semibold)
     text("从 Apple 下载，或导入本地安装包", 104, 514, 310)
     let imp = NSButton(title: "导入本地包…", target: self, action: #selector(pickLocal))
@@ -863,10 +880,7 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
       v.frame = NSRect(x: x, y: y, width: w, height: h)
       win.contentView!.addSubview(v)
     }
-    let icon = NSImageView()
-    icon.image = NSImage(
-      contentsOfFile: Bundle.main.path(forResource: "Runtime", ofType: "icns") ?? "Runtime.icns")
-    put(icon, 18, 476, 64, 64)
+    put(RuntimeIconView(), 24, 482, 52, 52)
     put(title, 92, 502, 455, 30)
     put(clock, 572, 506, 116, 20)
     clock.alignment = .right
@@ -1289,6 +1303,22 @@ final class Installer: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate,
   print(c.count.stringValue, c.bar.doubleValue)
   precondition(c.done == 2 && c.ok == 1 && c.bar.doubleValue == 2)
   c.showHome()
+  for (window, screen) in [(c.home, "home"), (c.win!, "install")] {
+    let icon = window.contentView!.subviews.compactMap { $0 as? RuntimeIconView }.first!
+    var frames: [Data] = []
+    for (index, style) in [NSAppearance.Name.aqua, .darkAqua, .aqua].enumerated() {
+      window.appearance = NSAppearance(named: style)
+      window.contentView!.layoutSubtreeIfNeeded()
+      let bitmap = icon.bitmapImageRepForCachingDisplay(in: icon.bounds)!
+      icon.cacheDisplay(in: icon.bounds, to: bitmap)
+      let png = bitmap.representation(using: .png, properties: [:])!
+      try png.write(to: root.appendingPathComponent("\(screen)-\(index).png"))
+      frames.append(png)
+    }
+    precondition(frames[0] != frames[1] && frames[0] == frames[2], "Icon failed to follow appearance")
+    window.appearance = nil
+    print(screen, "light/dark/light passed")
+  }
   let updates = c.home.contentView!.subviews.compactMap { $0 as? NSButton }
     .filter { $0.action == #selector(Installer.checkForUpdates) }
   precondition(updates.count == 1 && updates[0].isEnabled && !updates[0].isHidden)

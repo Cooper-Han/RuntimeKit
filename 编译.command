@@ -19,6 +19,7 @@ xcrun actool "$PWD/Resources/$icon.icon" --compile "$PWD/.build/icons" --platfor
   --minimum-deployment-target "$minOS" --target-device mac --app-icon "$icon" \
   --output-partial-info-plist "$PWD/.build/icons.plist" --output-format human-readable-text --warnings --errors
 cp .build/icons/Assets.car "Resources/$icon.icns" "$app/Resources/"
+./Tools/render-header.sh "$app/Resources"
 cp Resources/Info.plist "$app/"
 xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path "$PWD/.build/cache" -F "$src" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/main.swift Sources/Catalog.swift -o "$app/MacOS/RuntimeKit"
 identity="${SIGN_IDENTITY:--}"
